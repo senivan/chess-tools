@@ -11,10 +11,12 @@ logger = logging.getLogger("chess_transfer")
 
 def _make_game_id(metadata: Dict[str, str]) -> str:
     """Generate a stable game ID matching the report filename convention."""
-    date = metadata.get("Date", "unknown").replace(".", "-")
+    date = re.sub(r"[^a-zA-Z0-9-]", "_", metadata.get("Date", "unknown").replace(".", "-"))
     white = "".join(c for c in metadata.get("White", "?") if c.isalnum() or c in (" ", "_")).replace(" ", "_")
     black = "".join(c for c in metadata.get("Black", "?") if c.isalnum() or c in (" ", "_")).replace(" ", "_")
-    return f"{date}_{white}_vs_{black}"
+    game_id = f"{date}_{white}_vs_{black}"
+    chesscom_id = re.sub(r"[^a-zA-Z0-9_-]", "_", metadata.get("ChesscomGameId", ""))
+    return f"{game_id}_{chesscom_id}" if chesscom_id else game_id
 
 
 def load_drills_json(path: str) -> List[Dict[str, Any]]:
