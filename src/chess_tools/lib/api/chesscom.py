@@ -11,7 +11,7 @@ def get_chesscom_archives(username: str) -> List[str]:
         'User-Agent': f'ChessTransferBot/1.0 ({username})'
     }
     try:
-        response = requests.get(url, headers=headers)
+        response = requests.get(url, headers=headers, timeout=30)
         response.raise_for_status()
         return response.json().get('archives', [])
     except requests.RequestException as e:
@@ -24,7 +24,7 @@ def get_games_from_archive(archive_url: str, username: str = "chess_transfer") -
         'User-Agent': f'ChessTransferBot/1.0 ({username})'
     }
     try:
-        response = requests.get(archive_url, headers=headers)
+        response = requests.get(archive_url, headers=headers, timeout=30)
         response.raise_for_status()
         return response.json().get('games', [])
     except requests.RequestException as e:

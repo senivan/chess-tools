@@ -9,6 +9,7 @@ from chess_tools.lib.api.chesscom import get_chesscom_archives, get_games_from_a
 from chess_tools.lib.data.history import load_history, save_history
 from chess_tools.analysis.engine import ChessAnalyzer
 from chess_tools.analysis.report import generate_markdown_report, generate_html_report, regenerate_index_page
+from chess_tools.analysis.drills import update_drills_json
 from chess_tools.analysis.history import load_analysis_history, update_analysis_history, save_analysis_history
 
 logger = logging.getLogger("chess_transfer")
@@ -25,7 +26,7 @@ def run_sync_pipeline():
     and triggers analysis for the latest game.
     """
     lichess_token = check_env_var("LICHESS_TOKEN")
-    chesscom_username = os.getenv('CHESSCOM_USERNAME', 'erivera90')
+    chesscom_username = check_env_var("CHESSCOM_USERNAME")
     max_imports = MAX_IMPORTS_PER_RUN
 
     logger.info("Starting Chess.com to Lichess sync...")
@@ -34,7 +35,7 @@ def run_sync_pipeline():
     lichess_username = get_lichess_username(client)
     if not lichess_username:
         logger.error("Could not determine Lichess username from token. Aborting.")
-        return
+        raise SystemExit(1)
 
     # 1. Load local history
     history = load_history()
@@ -150,6 +151,8 @@ def run_sync_pipeline():
                     generate_html_report(moments, metadata, output_dir=html_dir,
                                          move_evals=move_evals, lichess_url=analyzed_lichess_url)
                     regenerate_index_page(html_dir)
+                    drills_path = str(get_repo_root() / 'docs' / 'drills' / 'drills.json')
+                    update_drills_json(drills_path, moments, metadata)
 
                     # Update cross-game analysis history
                     update_analysis_history(analysis_history, moments, metadata)

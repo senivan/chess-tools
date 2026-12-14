@@ -2,13 +2,13 @@
 """
 Delete existing analysis outputs and regenerate from Chess.com only.
 
-Fetches the N most recent rapid/blitz games for CHESSCOM_USERNAME (default erivera90),
+Fetches the N most recent rapid/blitz games for CHESSCOM_USERNAME (required),
 runs Stockfish analysis with the current pipeline (reports, drills, CLAMP history),
 and rebuilds docs/analysis/index.html.
 
 Usage:
   export STOCKFISH_PATH=/path/to/stockfish
-  export CHESSCOM_USERNAME=yourname   # optional
+  export CHESSCOM_USERNAME=yourname   # required
   python run_rebuild_chesscom_analysis.py [--limit 40]
 
 Does not modify data/history.json (Chess.com import IDs) or touch Lichess.
@@ -99,7 +99,7 @@ def collect_recent_games(username: str, limit: int) -> list[tuple[int, str, str]
 
 
 def run_rebuild(limit: int, dry_run: bool) -> None:
-    chesscom_username = os.getenv("CHESSCOM_USERNAME", "erivera90")
+    chesscom_username = check_env_var("CHESSCOM_USERNAME")
     repo = get_repo_root()
     html_dir = str(repo / "docs" / "analysis")
     history_path = str(repo / "docs" / "analysis" / "history.json")

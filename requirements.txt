@@ -1,6 +1,24 @@
-python-chess>=1.9.4
-python-dotenv>=1.0.0
-requests>=2.31.0
-berserk>=0.14.0
-pytest>=7.0.0
-pytest-cov>=4.0.0
+# Exact runtime and test dependency versions (Python 3.12).
+# Update and audit together; see README.md.
+python-chess==1.999
+chess==1.11.2
+python-dotenv==1.2.1
+requests==2.32.5
+berserk==0.14.0
+ndjson==0.3.1
+python-dateutil==2.9.0.post0
+Deprecated==1.2.18
+typing-extensions==4.15.0
+wrapt==1.17.3
+six==1.17.0
+certifi==2025.11.12
+charset-normalizer==3.4.4
+idna==3.11
+urllib3==2.6.3
+pytest==8.4.2
+pytest-cov==6.3.0
+coverage==7.10.7
+iniconfig==2.1.0
+packaging==25.0
+pluggy==1.6.0
+Pygments==2.19.2
