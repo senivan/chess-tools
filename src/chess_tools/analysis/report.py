@@ -124,7 +124,7 @@ def generate_markdown_report(
         os.makedirs(images_dir)
 
     # Create filename: Date_White_vs_Black.md
-    safe_date = metadata['Date'].replace('.', '-')
+    safe_date = re.sub(r'[^0-9-]', '_', metadata.get('Date', '').replace('.', '-'))
     safe_white = "".join(c for c in metadata['White'] if c.isalnum() or c in (' ', '_')).replace(' ', '_')
     safe_black = "".join(c for c in metadata['Black'] if c.isalnum() or c in (' ', '_')).replace(' ', '_')
     filename = f"{safe_date}_{safe_white}_vs_{safe_black}.md"
@@ -789,7 +789,7 @@ def generate_html_report(moments: List[CrucialMoment], metadata: Dict[str, str],
     history = load_analysis_history(hp)
     clamp_stats = clamp_stats_rolling(history, MAX_RECENT_GAMES)
 
-    safe_date = metadata['Date'].replace('.', '-')
+    safe_date = re.sub(r'[^0-9-]', '_', metadata.get('Date', '').replace('.', '-'))
     safe_white = "".join(c for c in metadata['White'] if c.isalnum() or c in (' ', '_')).replace(' ', '_')
     safe_black = "".join(c for c in metadata['Black'] if c.isalnum() or c in (' ', '_')).replace(' ', '_')
     filename = f"{safe_date}_{safe_white}_vs_{safe_black}.html"
@@ -814,9 +814,9 @@ def generate_html_report(moments: List[CrucialMoment], metadata: Dict[str, str],
 
     parts = []
     lichess_link_html = ""
-    if lichess_url:
+    if lichess_url and re.fullmatch(r'https://lichess\.org/[A-Za-z0-9]+', lichess_url):
         lichess_link_html = (
-            f'    <a href="{html.escape(lichess_url)}" target="_blank" class="lichess-btn">'
+            f'    <a href="{html.escape(lichess_url)}" target="_blank" rel="noopener noreferrer" class="lichess-btn">'
             f'<svg viewBox="0 0 50 50" width="18" height="18" style="vertical-align:middle;margin-right:6px;fill:currentColor">'
             f'<path d="M25 1C11.7 1 1 11.7 1 25s10.7 24 24 24 24-10.7 24-24S38.3 1 25 1zm0 4'
             f'c5 0 9.6 1.8 13.2 4.9L25 23.1 11.8 9.9C15.4 6.8 20 5 25 5zm-15 8.7L23.2 27'
@@ -880,7 +880,7 @@ def generate_html_report(moments: List[CrucialMoment], metadata: Dict[str, str],
             moment_link = ""
             if lichess_url and moment.half_move_number is not None:
                 deep_url = f"{lichess_url}#{moment.half_move_number}"
-                moment_link = f' <a href="{html.escape(deep_url)}" target="_blank" class="moment-lichess-link" title="View on Lichess">&#x2197;</a>'
+                moment_link = f' <a href="{html.escape(deep_url)}" target="_blank" rel="noopener noreferrer" class="moment-lichess-link" title="View on Lichess">&#x2197;</a>'
 
             parts.append(f'    <div class="moment-card">\n')
             parts.append(f'        <h2>Moment {i} <span class="moment-type-label">— {type_label}</span>'
@@ -1094,67 +1094,9 @@ def regenerate_index_page(html_output_dir: str):
     <h1>Analysis Reports</h1>
     <div class="meta">Game analysis with Stockfish engine.</div>
     <div class="run-bar">
-        <button class="run-btn" id="runBtn" onclick="triggerAnalysis()">&#9654; Run Analysis</button>
         <a class="drills-btn" href="../drills/index.html">&#127919; Drills</a>
-        <span class="run-status" id="runStatus"></span>
-        <span class="token-link" id="tokenLink" onclick="resetToken()" title="Update stored GitHub token" style="display:none">[change token]</span>
+        <a class="drills-btn" href="https://github.com/senivan/chess-tools/actions/workflows/sync.yml" target="_blank" rel="noopener noreferrer">Run sync on GitHub</a>
     </div>
-    <script>
-    (function() {{
-        var tokenLink = document.getElementById('tokenLink');
-        if (localStorage.getItem('gh_actions_pat')) tokenLink.style.display = '';
-    }})();
-
-    function triggerAnalysis() {{
-        var pat = localStorage.getItem('gh_actions_pat');
-        if (!pat) {{
-            pat = prompt('Enter a GitHub fine-grained PAT with Actions: write scope for e-riveras/chess-tools:');
-            if (!pat) return;
-            localStorage.setItem('gh_actions_pat', pat.trim());
-            document.getElementById('tokenLink').style.display = '';
-        }}
-        var btn = document.getElementById('runBtn');
-        var status = document.getElementById('runStatus');
-        btn.disabled = true;
-        btn.textContent = '⏳ Triggering…';
-        status.className = 'run-status';
-        status.textContent = '';
-        fetch('https://api.github.com/repos/e-riveras/chess-tools/actions/workflows/sync.yml/dispatches', {{
-            method: 'POST',
-            headers: {{
-                'Authorization': 'Bearer ' + localStorage.getItem('gh_actions_pat'),
-                'Accept': 'application/vnd.github+json',
-                'Content-Type': 'application/json'
-            }},
-            body: JSON.stringify({{ ref: 'main' }})
-        }}).then(function(r) {{
-            btn.disabled = false;
-            btn.innerHTML = '&#9654; Run Analysis';
-            if (r.status === 204) {{
-                status.className = 'run-status ok';
-                status.textContent = '✓ Workflow triggered — check Actions tab for progress.';
-            }} else if (r.status === 401 || r.status === 403) {{
-                status.className = 'run-status err';
-                status.textContent = '✗ Auth failed. Token may be invalid or lack Actions: write scope.';
-            }} else {{
-                status.className = 'run-status err';
-                status.textContent = '✗ Error ' + r.status + '. Check token permissions.';
-            }}
-        }}).catch(function(e) {{
-            btn.disabled = false;
-            btn.innerHTML = '&#9654; Run Analysis';
-            status.className = 'run-status err';
-            status.textContent = '✗ Network error: ' + e.message;
-        }});
-    }}
-
-    function resetToken() {{
-        localStorage.removeItem('gh_actions_pat');
-        document.getElementById('tokenLink').style.display = 'none';
-        document.getElementById('runStatus').textContent = '';
-        alert('Token cleared. You will be prompted on next run.');
-    }}
-    </script>
 """)
 
     if not reports:

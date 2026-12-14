@@ -17,7 +17,7 @@ def get_lichess_username(client: berserk.Client) -> Optional[str]:
         account = client.account.get()
         return account.get('username')
     except Exception as e:
-        logger.error(f"Failed to get Lichess username: {e}")
+        logger.error("Failed to get Lichess username (%s)", type(e).__name__)
         return None
 
 def fetch_latest_game(username: str) -> Optional[str]:
@@ -71,10 +71,10 @@ def import_game_to_lichess(client: berserk.Client, pgn: str) -> tuple:
             if e.status_code == 429 or "Too Many Requests" in str(e):
                 return "RATE_LIMIT"
 
-            logger.error(f"Failed to import game: {e}")
+            logger.error("Failed to import game (%s)", type(e).__name__)
             return "ERROR"
         except Exception as e:
-            logger.error(f"An unexpected error occurred during import: {e}")
+            logger.error("Unexpected import error (%s)", type(e).__name__)
             return "ERROR"
 
     status = attempt_import()

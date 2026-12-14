@@ -1,56 +1,40 @@
 # Chess.com to Lichess Sync & Analysis
 
-Automatically syncs games played on [Chess.com](https://www.chess.com) to [Lichess.org](https://lichess.org) and generates AI-powered analysis reports. Runs on a schedule via GitHub Actions.
+Imports completed Chess.com games into Lichess, deduplicates imports, and analyzes the latest eligible rapid/blitz game with Stockfish. Generates reports, CLAMP statistics and blunder drills. No Gemini or GitHub PAT required.
 
-## Features
+## Setup for this fork
 
-- **Automatic Sync:** Imports new Chess.com games to Lichess hourly via GitHub Actions.
-- **Duplicate Prevention:** Skips games that have already been imported.
-- **Game Analysis:** Runs Stockfish engine analysis on the latest game to identify blunders and missed opportunities.
-- **AI Narration:** Uses Google Gemini to explain mistakes in plain English.
-- **HTML Reports:** Generates visual reports with board diagrams, eval charts, and direct links to the Lichess analysis board.
+1. Create a dedicated Lichess API token at https://lichess.org/account/oauth/token with only the game-import scope.
+2. In Settings → Secrets and variables → Actions, create repository secret `LICHESS_TOKEN`. Do not put it in a file, browser storage, logs or a commit.
+3. Optional repository variable `CHESSCOM_USERNAME` overrides the default `ivansen228`.
+4. Enable Actions in the fork and manually run **Sync Chess Games** on main. Review the logs and imports.
+5. Set repository variable `ENABLE_CHESS_SYNC` to `true` to allow scheduled hourly runs. Without this variable, scheduled runs skip the sync job.
 
-## Setup
+The sync job has read-only GitHub permissions and receives the Lichess secret only during the sync step. A separate publication job without the Lichess secret commits only generated game data using the built-in repository-scoped GitHub token. Runs are serialized. The default branch may need to allow that bot to push generated data.
 
-1. **Fork or Clone** this repository.
-2. **Generate a Lichess API Token:**
-   - Go to [Lichess API Access Token](https://lichess.org/account/oauth/token).
-   - Create a token with game import scope.
-3. **Configure GitHub Secrets:**
-   - Go to your repository settings → `Secrets and variables` → `Actions`.
-   - Add `LICHESS_TOKEN` (your Lichess API token).
-   - Add `STOCKFISH_PATH` (path to Stockfish binary on the runner).
-   - Add `GEMINI_API_KEY` (Google Gemini API key for narration).
-4. **Configure Username:**
-   - Update `CHESSCOM_USERNAME` in `.github/workflows/sync.yml`.
+**Privacy:** this repository is public; imported games on Lichess and reports, drill files, import IDs and analysis history committed here may be public. Do not use this workflow for private data. Git history retains earlier versions. The dashboard never requests a GitHub PAT. If you previously entered one into the old dashboard, revoke it in GitHub and clear the site's browser storage.
 
-## Local Development
+## Local development
 
-1. Clone the repo.
-2. Install dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
-3. Create a `.env` file:
-   ```
-   LICHESS_TOKEN=your_token_here
-   CHESSCOM_USERNAME=your_chesscom_username
-   STOCKFISH_PATH=/path/to/stockfish
-   GEMINI_API_KEY=your_gemini_key
-   ```
-4. Run the full sync + analysis pipeline:
-   ```bash
-   python run_sync.py
-   ```
-5. Or run standalone analysis on a PGN file:
-   ```bash
-   python run_analysis.py [pgn_file]
-   ```
+Use Python 3.12. Install Stockfish separately.
 
-## Technologies
+```sh
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install --no-deps -r requirements.txt
+python -m pip check
+cp .env.example .env
+# Fill in your token, username and local Stockfish path in .env (gitignored).
+PYTHONPATH=src:. python -m pytest tests/
+PYTHONPATH=src:. python run_sync.py
+```
 
-- Python
-- [Berserk](https://github.com/rhgrant10/berserk) (Lichess API client)
-- [python-chess](https://python-chess.readthedocs.io/) + Stockfish
-- Google Gemini API
-- GitHub Actions
+For offline analysis of an existing PGN, run `python run_analysis.py path/to/game.pgn` with STOCKFISH_PATH set.
+
+## Dependency maintenance
+
+Dependencies and Actions are version-pinned; Python packages are not yet hash-locked. Before adding a secret or upgrading dependencies, run the CI tests, check the resolved environment, and audit with pip-audit in a separate tooling environment. Generate a reviewed hash lock using pip-tools (`pip-compile --generate-hashes`) before requiring hashes at installation. Never enable automatic dependency upgrades in a credentialed sync job without reviewing changes.
+
+## Upstream
+
+Forked from https://github.com/e-riveras/chess-tools. Imported upstream game reports and personal training history were removed from the current tree; upstream history remains intact.
