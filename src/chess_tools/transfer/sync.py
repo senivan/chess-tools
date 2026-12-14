@@ -1,7 +1,6 @@
 import os
 import logging
 import time
-from datetime import datetime
 from urllib.parse import urlparse
 from chess_tools.lib.utils import check_env_var, get_output_dir, get_repo_root
 from chess_tools.lib.api.lichess import get_lichess_client, get_lichess_username, import_game_to_lichess
@@ -15,155 +14,134 @@ from chess_tools.analysis.history import load_analysis_history, update_analysis_
 logger = logging.getLogger("chess_transfer")
 
 MAX_IMPORTS_PER_RUN = 100
+DEFAULT_ANALYSIS_LIMIT = 10
+MAX_ANALYSIS_LIMIT = 50
 IMPORT_DELAY_SECONDS = 6
 DUPLICATE_DELAY_SECONDS = 1
 ANALYZED_TIME_CLASSES = frozenset({"rapid", "blitz"})
+SOFT_RUN_LIMIT_SECONDS = 40 * 60
+
+
+def analysis_limit():
+    """Bound per-run engine work; zero disables analysis."""
+    value = os.getenv("MAX_ANALYSES_PER_RUN", str(DEFAULT_ANALYSIS_LIMIT))
+    try:
+        limit = int(value)
+    except ValueError:
+        raise SystemExit("MAX_ANALYSES_PER_RUN must be an integer")
+    if not 0 <= limit <= MAX_ANALYSIS_LIMIT:
+        raise SystemExit("MAX_ANALYSES_PER_RUN must be between 0 and 50")
+    return limit
 
 
 def run_sync_pipeline():
-    """
-    Orchestrates the synchronization of games from Chess.com to Lichess
-    and triggers analysis for the latest game.
-    """
+    """Import completed games and analyze a bounded backlog of eligible games."""
+    deadline = time.monotonic() + SOFT_RUN_LIMIT_SECONDS
     lichess_token = check_env_var("LICHESS_TOKEN")
     chesscom_username = check_env_var("CHESSCOM_USERNAME")
-    max_imports = MAX_IMPORTS_PER_RUN
+    limit = analysis_limit()
+    stockfish_path = os.getenv("STOCKFISH_PATH")
+    if limit and not stockfish_path:
+        logger.warning("Skipping analysis: STOCKFISH_PATH not set.")
+        limit = 0
 
-    logger.info("Starting Chess.com to Lichess sync...")
-    
     client = get_lichess_client(lichess_token)
-    lichess_username = get_lichess_username(client)
-    if not lichess_username:
+    if not get_lichess_username(client):
         logger.error("Could not determine Lichess username from token. Aborting.")
         raise SystemExit(1)
 
-    # 1. Load local history
     history = load_history()
     imported_ids = set(history.get("imported_ids", []))
-    last_analyzed_id = history.get("last_analyzed_id")
+    analyzed_ids = set(history.get("analyzed_ids", []))
+    # Migrate the old single-game marker without reanalyzing that game.
+    if history.get("last_analyzed_id"):
+        analyzed_ids.add(history["last_analyzed_id"])
+    lichess_url_map = history.get("lichess_urls", {})
+    history["analyzed_ids"] = sorted(analyzed_ids)
+    history["lichess_urls"] = lichess_url_map
+    candidates = {}
+    attempts = 0
 
-    logger.info(f"Loaded {len(imported_ids)} imported games.")
+    def checkpoint():
+        history["imported_ids"] = sorted(imported_ids)
+        history["analyzed_ids"] = sorted(analyzed_ids)
+        save_history(history)
 
-    # 2. Get Chess.com archives
-    archives = get_chesscom_archives(chesscom_username)
-    archives.sort(reverse=True) 
-    
-    actions_count = 0
-    lichess_url_map: dict = {}
-
-    # Track the absolute latest game found in the archives
-    latest_candidate_game = None
-
-    for archive_url in archives:
-        logger.info(f"Checking archive: {archive_url}")
+    for archive_url in sorted(get_chesscom_archives(chesscom_username), reverse=True):
+        if time.monotonic() >= deadline:
+            break
         games = get_games_from_archive(archive_url, chesscom_username)
-
-        # Chess.com API returns games oldest-first within each archive.
-        # After reversing, games are processed newest-first.
-        # Capture the latest game from the END of the pre-reverse list (= newest game).
-        if latest_candidate_game is None:
-            for g in reversed(games):
-                url_g = g.get('url', '')
-                pgn_g = g.get('pgn', '')
-                if url_g and pgn_g and g.get('time_class') in ANALYZED_TIME_CLASSES:
-                    gid = urlparse(url_g).path.rstrip('/').split('/')[-1]
-                    latest_candidate_game = {'id': gid, 'pgn': pgn_g}
-                    break
-
-        games.reverse()
-
-        for game in games:
-            url = game.get('url')
-            end_time = game.get('end_time')
-            pgn = game.get('pgn')
-            time_class = game.get('time_class')
-
+        for game in sorted(games, key=lambda g: g.get("end_time") or 0, reverse=True):
+            if time.monotonic() >= deadline:
+                break
+            url, pgn = game.get("url"), game.get("pgn")
             if not url or not pgn:
                 continue
+            game_id = urlparse(url).path.rstrip("/").split("/")[-1]
+            if not game_id:
+                continue
 
-            game_id = urlparse(url).path.rstrip('/').split('/')[-1]
-            
-            # --- STEP 1: IMPORT ---
-            if game_id not in imported_ids:
-                logger.info(f"Found new game {game_id} ended at {datetime.fromtimestamp(end_time)}. Attempting import...")
-                import_status, lichess_url = import_game_to_lichess(client, pgn)
-
-                if import_status == "IMPORTED" or import_status == "DUPLICATE":
+            if game_id not in imported_ids and attempts < MAX_IMPORTS_PER_RUN:
+                attempts += 1
+                status, lichess_url = import_game_to_lichess(client, pgn)
+                if status in ("IMPORTED", "DUPLICATE"):
                     imported_ids.add(game_id)
-                    actions_count += 1
-                    if import_status == "IMPORTED":
-                        if lichess_url:
-                            lichess_url_map[game_id] = lichess_url
-                        time.sleep(IMPORT_DELAY_SECONDS)
-                    else:
-                        time.sleep(DUPLICATE_DELAY_SECONDS)
-                else:
-                    time.sleep(DUPLICATE_DELAY_SECONDS)
-                    continue
+                    if lichess_url:
+                        lichess_url_map[game_id] = lichess_url
+                    checkpoint()
+                time.sleep(IMPORT_DELAY_SECONDS if status == "IMPORTED" else DUPLICATE_DELAY_SECONDS)
 
-            # Update history object in memory
-            history["imported_ids"] = sorted(list(imported_ids))
+            # Older imports are eligible too, even when no new games were imported.
+            if (game_id in imported_ids and game_id not in analyzed_ids
+                    and game.get("time_class") in ANALYZED_TIME_CLASSES
+                    and len(candidates) < limit):
+                candidates.setdefault(game_id, (game.get("end_time") or 0, pgn))
 
-            if actions_count >= max_imports:
-                logger.info(f"Reached limit of {max_imports} actions for this run. Saving and stopping.")
-                save_history(history)
+            if attempts >= MAX_IMPORTS_PER_RUN and len(candidates) >= limit:
                 break
-        
-        if actions_count >= max_imports:
+        if attempts >= MAX_IMPORTS_PER_RUN and len(candidates) >= limit:
             break
-        
-    save_history(history)
-    logger.info(f"Sync complete. {actions_count} actions performed.")
 
-    # --- STEP 2: ANALYSIS LOGIC ---
-    pgn_to_analyze = None
-    id_to_analyze = None
+    checkpoint()
+    logger.info("Sync: %d import attempts; %d games queued for analysis.", attempts, len(candidates))
+    if not candidates:
+        return
 
-    if latest_candidate_game:
-        if latest_candidate_game['id'] != last_analyzed_id:
-            logger.info(f"Found recent game {latest_candidate_game['id']} not yet analyzed. Analyzing...")
-            pgn_to_analyze = latest_candidate_game['pgn']
-            id_to_analyze = latest_candidate_game['id']
-        else:
-            logger.info(f"Latest game {latest_candidate_game['id']} has already been analyzed.")
-
-    if pgn_to_analyze:
-        stockfish_path = os.getenv("STOCKFISH_PATH")
-
-        if not stockfish_path:
-            logger.error("Skipping analysis: STOCKFISH_PATH not set.")
-        else:
-            try:
-                with ChessAnalyzer(stockfish_path) as analyzer:
-                    logger.info(f"Starting analysis for {chesscom_username}")
-                    moments, metadata, move_evals = analyzer.analyze_game(pgn_to_analyze, hero_username=chesscom_username)
-
-                    # Load cross-game history for context
-                    history_path = str(get_repo_root() / "docs" / "analysis" / "history.json")
-                    analysis_history = load_analysis_history(history_path)
-
-                    output_dir = get_output_dir("analysis")
-
+    repo = get_repo_root()
+    html_dir = str(repo / "docs" / "analysis")
+    history_path = str(repo / "docs" / "analysis" / "history.json")
+    drills_path = str(repo / "docs" / "drills" / "drills.json")
+    analysis_history = load_analysis_history(history_path)
+    output_dir = get_output_dir("analysis")
+    completed = 0
+    try:
+        with ChessAnalyzer(stockfish_path) as analyzer:
+            # Select newest outstanding games, process each batch chronologically.
+            for game_id, (_, pgn) in sorted(candidates.items(), key=lambda item: item[1][0]):
+                if time.monotonic() >= deadline:
+                    logger.info("Analysis time budget reached; remaining games deferred.")
+                    break
+                try:
+                    moments, metadata, move_evals = analyzer.analyze_game(
+                        pgn, hero_username=chesscom_username
+                    )
+                    metadata = {**metadata, "ChesscomGameId": game_id}
                     generate_markdown_report(moments, metadata, output_dir=output_dir)
-
-                    html_dir = str(get_repo_root() / "docs" / "analysis")
-                    analyzed_lichess_url = lichess_url_map.get(id_to_analyze)
                     generate_html_report(moments, metadata, output_dir=html_dir,
-                                         move_evals=move_evals, lichess_url=analyzed_lichess_url)
-                    regenerate_index_page(html_dir)
-                    drills_path = str(get_repo_root() / 'docs' / 'drills' / 'drills.json')
+                                         move_evals=move_evals,
+                                         lichess_url=lichess_url_map.get(game_id))
                     update_drills_json(drills_path, moments, metadata)
-
-                    # Update cross-game analysis history
+                    regenerate_index_page(html_dir)
                     update_analysis_history(analysis_history, moments, metadata)
                     save_analysis_history(analysis_history, history_path)
-
-                    logger.info("Analysis report generated.")
-                    
-                    history["last_analyzed_id"] = id_to_analyze
-                    save_history(history)
-                    
-            except Exception as e:
-                logger.error(f"Analysis failed: {e}")
-    else:
-        logger.info("No games to analyze.")
+                    analyzed_ids.add(game_id)
+                    history["last_analyzed_id"] = game_id
+                    checkpoint()
+                    completed += 1
+                    logger.info("Analyzed game %s (%d/%d).", game_id, completed, len(candidates))
+                except Exception as exc:
+                    logger.error("Analysis of game %s failed (%s); will retry on a later sync.",
+                                 game_id, type(exc).__name__)
+    except Exception as exc:
+        logger.error("Engine batch failed (%s).", type(exc).__name__)
+    logger.info("Analysis batch complete: %d/%d games.", completed, len(candidates))

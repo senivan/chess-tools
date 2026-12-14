@@ -64,6 +64,12 @@ class TestMakeGameId:
         assert "!" not in gid
         assert " " not in gid
 
+    def test_distinct_same_day_games(self):
+        a = _make_game_id({**METADATA, 'ChesscomGameId': '123'})
+        b = _make_game_id({**METADATA, 'ChesscomGameId': '456'})
+        assert a != b
+        assert a.endswith('_123')
+
     def test_missing_keys(self):
         gid = _make_game_id({})
         assert "unknown" in gid

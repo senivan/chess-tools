@@ -4,11 +4,21 @@ import os
 from chess_tools.lib.api.lichess import get_lichess_client, import_game_to_lichess
 from chess_tools.lib.api.chesscom import get_chesscom_archives, get_games_from_archive
 from chess_tools.lib.data.history import load_history, save_history
-from chess_tools.transfer.sync import run_sync_pipeline
+from chess_tools.transfer.sync import run_sync_pipeline, analysis_limit
 import berserk
 import requests
 
 class TestSyncGames(unittest.TestCase):
+
+    def test_analysis_limit(self):
+        for value, expected in [('0', 0), ('10', 10), ('50', 50)]:
+            with patch.dict(os.environ, {'MAX_ANALYSES_PER_RUN': value}):
+                self.assertEqual(analysis_limit(), expected)
+        for value in ['-1', '51', 'invalid']:
+            with patch.dict(os.environ, {'MAX_ANALYSES_PER_RUN': value}):
+                with self.assertRaises(SystemExit):
+                    analysis_limit()
+
 
     @patch('chess_tools.lib.api.lichess.berserk.Client')
     @patch('chess_tools.lib.api.lichess.berserk.TokenSession')
@@ -179,8 +189,18 @@ class TestSyncGames(unittest.TestCase):
             mock_save_hist.assert_called()
 
             # Verify Analysis was triggered
-            mock_analyzer_instance.analyze_game.assert_called()
-            mock_report.assert_called()
+            self.assertEqual(mock_analyzer_instance.analyze_game.call_count, 2)
+            self.assertEqual(mock_report.call_count, 2)
+            self.assertEqual(mock_load_hist.return_value['analyzed_ids'], ['new_game_id', 'old_game_id'])
+            self.assertEqual(mock_html.call_count, 2)
+            self.assertEqual(mock_drills.call_count, 2)
+
+            # A second run must not analyze the same games again.
+            mock_analyzer_instance.analyze_game.reset_mock()
+            mock_import.reset_mock()
+            run_sync_pipeline()
+            mock_analyzer_instance.analyze_game.assert_not_called()
+            mock_import.assert_not_called()
 
 if __name__ == '__main__':
     unittest.main()

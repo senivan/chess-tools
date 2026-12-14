@@ -10,6 +10,7 @@ from chess_tools.lib.models import CrucialMoment
 from chess_tools.analysis.engine import TACTIC_LABELS, TACTIC_COLORS, MOMENT_TYPE_LABELS, SEVERITY_COLORS, MATE_SCORE_CP
 from chess_tools.analysis.clamp import CLAMP_DESCRIPTIONS, CLAMP_NAMES, CLAMP_ORDER, clamp_summary
 from chess_tools.lib.utils import get_repo_root
+from chess_tools.analysis.drills import _make_game_id
 from chess_tools.analysis.history import load_analysis_history, clamp_stats_rolling, MAX_RECENT_GAMES
 
 logger = logging.getLogger("chess_transfer")
@@ -124,10 +125,7 @@ def generate_markdown_report(
         os.makedirs(images_dir)
 
     # Create filename: Date_White_vs_Black.md
-    safe_date = re.sub(r'[^0-9-]', '_', metadata.get('Date', '').replace('.', '-'))
-    safe_white = "".join(c for c in metadata['White'] if c.isalnum() or c in (' ', '_')).replace(' ', '_')
-    safe_black = "".join(c for c in metadata['Black'] if c.isalnum() or c in (' ', '_')).replace(' ', '_')
-    filename = f"{safe_date}_{safe_white}_vs_{safe_black}.md"
+    filename = _make_game_id(metadata) + ".md"
     output_path = os.path.join(output_dir, filename)
 
     hp = _resolve_history_path(history_path)
@@ -789,10 +787,7 @@ def generate_html_report(moments: List[CrucialMoment], metadata: Dict[str, str],
     history = load_analysis_history(hp)
     clamp_stats = clamp_stats_rolling(history, MAX_RECENT_GAMES)
 
-    safe_date = re.sub(r'[^0-9-]', '_', metadata.get('Date', '').replace('.', '-'))
-    safe_white = "".join(c for c in metadata['White'] if c.isalnum() or c in (' ', '_')).replace(' ', '_')
-    safe_black = "".join(c for c in metadata['Black'] if c.isalnum() or c in (' ', '_')).replace(' ', '_')
-    filename = f"{safe_date}_{safe_white}_vs_{safe_black}.html"
+    filename = _make_game_id(metadata) + ".html"
     output_path = os.path.join(output_dir, filename)
 
     utc_date = metadata.get('UTCDate') or metadata.get('Date', '')
